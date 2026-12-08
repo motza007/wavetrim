@@ -91,7 +91,7 @@ public class MainActivity extends Activity {
         LinearLayout outer = new LinearLayout(this);
         outer.setOrientation(LinearLayout.VERTICAL);
         int pad = SatinTheme.dp(this, 14f);
-        outer.setPadding(pad, SatinTheme.dp(this, 12f), pad, SatinTheme.dp(this, 12f));
+        outer.setPadding(pad, SatinTheme.dp(this, 36f), pad, SatinTheme.dp(this, 22f));
 
         outer.addView(buildTopBar());
         outer.addView(buildWaveCard(), new LinearLayout.LayoutParams(
