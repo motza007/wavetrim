@@ -1,0 +1,10 @@
+﻿.gradle/
+build/
+build_test/
+local.properties
+release_out/
+release-keystore/*.jks
+release-keystore/*.keystore
+release-keystore/keystore.properties
+*.iml
+.idea/
