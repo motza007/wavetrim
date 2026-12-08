@@ -30,10 +30,47 @@ public final class SatinTheme {
         }
     }
     public static int dp(Context ctx, float dp) { return Math.round(dp * ctx.getResources().getDisplayMetrics().density); }
+    private int mixWhite(int color, float amount) {
+        int a = Color.alpha(color);
+        int r = Math.min(255, Math.round(Color.red(color) + (255 - Color.red(color)) * amount));
+        int g = Math.min(255, Math.round(Color.green(color) + (255 - Color.green(color)) * amount));
+        int b = Math.min(255, Math.round(Color.blue(color) + (255 - Color.blue(color)) * amount));
+        return Color.argb(a, r, g, b);
+    }
+
     public Drawable cardDrawable(Context ctx, float rDp) {
-        GradientDrawable d = new GradientDrawable();
-        d.setShape(GradientDrawable.RECTANGLE); d.setCornerRadius(dp(ctx, rDp));
-        d.setColor(frostedCard); d.setStroke(dp(ctx, 1f), rimColor);
+        GradientDrawable outerShadow = new GradientDrawable();
+        outerShadow.setShape(GradientDrawable.RECTANGLE);
+        outerShadow.setCornerRadius(dp(ctx, rDp + 1.5f));
+        outerShadow.setColor(dark ? 0x44000000 : 0x12101828);
+
+        GradientDrawable innerShadow = new GradientDrawable();
+        innerShadow.setShape(GradientDrawable.RECTANGLE);
+        innerShadow.setCornerRadius(dp(ctx, rDp + 0.5f));
+        innerShadow.setColor(dark ? 0x62000000 : 0x1E101828);
+
+        GradientDrawable face = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{mixWhite(frostedCard, dark ? 0.05f : 0.04f), frostedCard});
+        face.setShape(GradientDrawable.RECTANGLE);
+        face.setCornerRadius(dp(ctx, rDp));
+        face.setStroke(dp(ctx, 1f), dark ? 0x38FFFFFF : 0xEBFFFFFF);
+
+        LayerDrawable ld = new LayerDrawable(new Drawable[]{outerShadow, innerShadow, face});
+        ld.setLayerInset(0, 0, dp(ctx, 2f), 0, 0);
+        ld.setLayerInset(1, 0, dp(ctx, 1f), 0, dp(ctx, 1f));
+        ld.setLayerInset(2, 0, 0, 0, dp(ctx, 2.5f));
+        return ld;
+    }
+
+    public Drawable inputBoxDrawable(Context ctx) {
+        GradientDrawable d = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                dark ? new int[]{0xEE181C26, 0xEE121620} : new int[]{0xFFF4F6FB, 0xFFECEFF6});
+        d.setShape(GradientDrawable.RECTANGLE);
+        d.setCornerRadius(dp(ctx, 12f));
+        int border = (accentStart & 0x00FFFFFF) | (dark ? 0x70000000 : 0x58000000);
+        d.setStroke(Math.max(2, dp(ctx, 1.25f)), border);
         return d;
     }
     public Drawable satinSlabDrawable(Context ctx, boolean primary, float rDp) {
@@ -48,12 +85,25 @@ public final class SatinTheme {
         ld.setLayerInset(1, 0, 0, 0, lipPx);
         return ld;
     }
+
     public Drawable pillDrawable(Context ctx, boolean active) {
         if (active) return satinSlabDrawable(ctx, true, 20f);
-        GradientDrawable d = new GradientDrawable();
-        d.setShape(GradientDrawable.RECTANGLE); d.setCornerRadius(dp(ctx, 20f));
-        d.setColor(pillBg); d.setStroke(dp(ctx, 0.75f), rimColor);
-        return d;
+        GradientDrawable shadow = new GradientDrawable();
+        shadow.setShape(GradientDrawable.RECTANGLE);
+        shadow.setCornerRadius(dp(ctx, 20f));
+        shadow.setColor(dark ? 0x48000000 : 0x16101828);
+
+        GradientDrawable face = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{mixWhite(pillBg, dark ? 0.05f : 0.03f), pillBg});
+        face.setShape(GradientDrawable.RECTANGLE);
+        face.setCornerRadius(dp(ctx, 20f));
+        face.setStroke(dp(ctx, 1f), dark ? 0x34FFFFFF : 0xDEFFFFFF);
+
+        LayerDrawable ld = new LayerDrawable(new Drawable[]{shadow, face});
+        ld.setLayerInset(0, 0, dp(ctx, 1.5f), 0, 0);
+        ld.setLayerInset(1, 0, 0, 0, dp(ctx, 1.5f));
+        return ld;
     }
     public LinearLayout buildSatinButton(Context ctx, int iconRes, String label, boolean primary) {
         LinearLayout btn = new LinearLayout(ctx);

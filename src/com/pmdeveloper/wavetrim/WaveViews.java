@@ -6,7 +6,11 @@ import android.graphics.Paint;
 import android.graphics.RadialGradient;
 import android.graphics.RectF;
 import android.graphics.Shader;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewParent;
+import java.util.Collections;
+import java.util.List;
 
 public final class WaveViews {
 
@@ -32,55 +36,171 @@ public final class WaveViews {
     }
 
     public static final class WaveformCanvasView extends View {
+        public interface OnRangeChangedListener {
+            void onRangeChanged(float startFrac, float endFrac);
+        }
+
         private final SatinTheme theme;
-        private float[] peaks = new float[64];
+        private float[] peaks = new float[72];
         private float startFrac = 0.0f;
         private float endFrac = 1.0f;
+        private List<float[]> savedCuts = Collections.emptyList();
         private String timeLabel = "00:00 -> 00:18";
+        private OnRangeChangedListener rangeListener;
+
         private final Paint activeP = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint savedP = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint dimP = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint bandP = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint savedBandP = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint handleLineP = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint handleKnobP = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint handleRimP = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint txtP = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF bar = new RectF();
+
+        private int draggingHandle = 0; // 0=none, 1=start, 2=end
+        private float downX = 0f;
+        private boolean moved = false;
 
         public WaveformCanvasView(Context ctx, SatinTheme theme) {
             super(ctx);
             this.theme = theme;
             activeP.setColor(theme.accentStart);
-            dimP.setColor(theme.dark ? 0x38FFFFFF : 0x26000000);
-            bandP.setColor(0x1FEA580C);
+            savedP.setColor(0xFF14B8A6);
+            dimP.setColor(theme.dark ? 0x42FFFFFF : 0x2C000000);
+            bandP.setColor((theme.accentStart & 0x00FFFFFF) | 0x24000000);
+            savedBandP.setColor(0x2814B8A6);
+            handleLineP.setColor(theme.accentStart);
+            handleLineP.setStrokeWidth(SatinTheme.dp(ctx, 2.5f));
+            handleKnobP.setColor(theme.accentStart);
+            handleRimP.setColor(0xFFFFFFFF);
+            handleRimP.setStyle(Paint.Style.STROKE);
+            handleRimP.setStrokeWidth(SatinTheme.dp(ctx, 2f));
             txtP.setColor(theme.ink);
             txtP.setTextSize(SatinTheme.dp(ctx, 12f));
             txtP.setTextAlign(Paint.Align.CENTER);
         }
 
+        public void setOnRangeChangedListener(OnRangeChangedListener l) {
+            this.rangeListener = l;
+        }
+
         public void update(float[] peaks, float startFrac, float endFrac, String timeLabel) {
+            updateMulti(peaks, startFrac, endFrac, Collections.emptyList(), timeLabel);
+        }
+
+        public void updateMulti(float[] peaks, float startFrac, float endFrac,
+                                List<float[]> savedCuts, String timeLabel) {
             if (peaks != null && peaks.length > 0) this.peaks = peaks;
             this.startFrac = startFrac;
             this.endFrac = endFrac;
+            this.savedCuts = savedCuts != null ? savedCuts : Collections.emptyList();
             this.timeLabel = timeLabel != null ? timeLabel : "";
             invalidate();
         }
 
+        private float padX() { return SatinTheme.dp(getContext(), 14f); }
+
+        private float usableW() { return Math.max(1f, getWidth() - padX() * 2f); }
+
+        @Override public boolean onTouchEvent(MotionEvent ev) {
+            float px = padX();
+            float uw = usableW();
+            float x1 = px + startFrac * uw;
+            float x2 = px + endFrac * uw;
+            float slop = SatinTheme.dp(getContext(), 6f);
+
+            switch (ev.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    ViewParent vp = getParent();
+                    if (vp != null) vp.requestDisallowInterceptTouchEvent(true);
+                    downX = ev.getX();
+                    moved = false;
+                    float d1 = Math.abs(downX - x1);
+                    float d2 = Math.abs(downX - x2);
+                    draggingHandle = (d1 <= d2) ? 1 : 2;
+                    return true;
+                case MotionEvent.ACTION_MOVE:
+                    if (Math.abs(ev.getX() - downX) > slop) moved = true;
+                    float f = Math.max(0f, Math.min(1f, (ev.getX() - px) / uw));
+                    if (draggingHandle == 1) {
+                        startFrac = Math.min(endFrac - 0.03f, Math.max(0f, f));
+                    } else if (draggingHandle == 2) {
+                        endFrac = Math.max(startFrac + 0.03f, Math.min(1f, f));
+                    }
+                    if (rangeListener != null) rangeListener.onRangeChanged(startFrac, endFrac);
+                    invalidate();
+                    return true;
+                case MotionEvent.ACTION_UP:
+                    if (!moved) performClick();
+                    draggingHandle = 0;
+                    return true;
+                case MotionEvent.ACTION_CANCEL:
+                    draggingHandle = 0;
+                    return true;
+                default:
+                    return super.onTouchEvent(ev);
+            }
+        }
+
+        @Override public boolean performClick() {
+            return super.performClick();
+        }
+
         @Override protected void onDraw(Canvas c) {
             float w = getWidth(), h = getHeight();
-            float padX = SatinTheme.dp(getContext(), 10f);
-            float usableW = Math.max(1f, w - padX * 2f);
-            float x1 = padX + startFrac * usableW;
-            float x2 = padX + endFrac * usableW;
-            c.drawRect(x1, 0f, x2, h - SatinTheme.dp(getContext(), 22f), bandP);
+            float px = padX();
+            float uw = usableW();
+            float bottomLabelH = SatinTheme.dp(getContext(), 24f);
+            float trackH = Math.max(40f, h - bottomLabelH);
+
+            for (float[] seg : savedCuts) {
+                if (seg != null && seg.length >= 2) {
+                    float sx1 = px + seg[0] * uw;
+                    float sx2 = px + seg[1] * uw;
+                    c.drawRect(sx1, 0f, sx2, trackH, savedBandP);
+                }
+            }
+
+            float x1 = px + startFrac * uw;
+            float x2 = px + endFrac * uw;
+            c.drawRect(x1, 0f, x2, trackH, bandP);
 
             int n = peaks.length;
-            float step = usableW / Math.max(1, n);
-            float bw = Math.max(2f, step * 0.62f);
-            float midY = (h - SatinTheme.dp(getContext(), 24f)) * 0.5f;
+            float step = uw / Math.max(1, n);
+            float bw = Math.max(3f, step * 0.64f);
+            float midY = trackH * 0.5f;
+            float maxBarH = Math.max(16f, trackH - SatinTheme.dp(getContext(), 22f));
             for (int i = 0; i < n; i++) {
                 float frac = (float) i / Math.max(1, n);
-                float bh = Math.max(6f, peaks[i] * (h - SatinTheme.dp(getContext(), 34f)));
-                float cx = padX + i * step;
+                float bh = Math.max(SatinTheme.dp(getContext(), 5f), peaks[i] * maxBarH);
+                float cx = px + i * step;
                 bar.set(cx, midY - bh * 0.5f, cx + bw, midY + bh * 0.5f);
-                c.drawRoundRect(bar, 4f, 4f, (frac >= startFrac && frac <= endFrac) ? activeP : dimP);
+                Paint p = dimP;
+                if (frac >= startFrac && frac <= endFrac) {
+                    p = activeP;
+                } else {
+                    for (float[] seg : savedCuts) {
+                        if (seg != null && seg.length >= 2 && frac >= seg[0] && frac <= seg[1]) {
+                            p = savedP;
+                            break;
+                        }
+                    }
+                }
+                c.drawRoundRect(bar, 5f, 5f, p);
             }
+
+            float knobR = SatinTheme.dp(getContext(), 9.5f);
+            float knobY1 = SatinTheme.dp(getContext(), 14f);
+            float knobY2 = Math.max(knobY1 + knobR, trackH - SatinTheme.dp(getContext(), 14f));
+            c.drawLine(x1, 0f, x1, trackH, handleLineP);
+            c.drawLine(x2, 0f, x2, trackH, handleLineP);
+            c.drawCircle(x1, knobY1, knobR, handleKnobP);
+            c.drawCircle(x1, knobY1, knobR, handleRimP);
+            c.drawCircle(x2, knobY2, knobR, handleKnobP);
+            c.drawCircle(x2, knobY2, knobR, handleRimP);
+
             c.drawText(timeLabel, w * 0.5f, h - SatinTheme.dp(getContext(), 6f), txtP);
         }
     }

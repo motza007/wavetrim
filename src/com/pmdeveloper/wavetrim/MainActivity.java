@@ -13,12 +13,16 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.PopupMenu;
-import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 
 import com.pmdeveloper.wavetrim.AudioDecoder.DecodedAudio;
 import com.pmdeveloper.wavetrim.WaveViews.AuroraBackdropView;
@@ -37,6 +41,7 @@ public class MainActivity extends Activity {
     private float[] peaks = new float[72];
     private float startFrac = 0.05f;
     private float endFrac = 0.85f;
+    private final List<float[]> savedCuts = new ArrayList<>();
     private boolean fadeInOut = true;
     private boolean normalize = false;
     private boolean hasUserFile = false;
@@ -163,6 +168,11 @@ public class MainActivity extends Activity {
         card.setLayoutParams(lp);
 
         waveView = new WaveformCanvasView(this, theme);
+        waveView.setOnRangeChangedListener((sF, eF) -> {
+            startFrac = sF;
+            endFrac = eF;
+            refreshWaveform();
+        });
         waveView.setOnClickListener(v -> togglePreview());
         card.addView(waveView, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -180,47 +190,57 @@ public class MainActivity extends Activity {
         lp.bottomMargin = SatinTheme.dp(this, 8f);
         card.setLayoutParams(lp);
 
-        TextView sLbl = new TextView(this);
-        sLbl.setText(AppLang.t(isThai, "จุดเริ่มตัด: ", "Trim Start: ") + WaveDspCore.formatSec(startFrac * decoded.durationSec));
-        sLbl.setTextColor(theme.ink);
-        sLbl.setTextSize(12f);
-        card.addView(sLbl);
+        LinearLayout multiRow = new LinearLayout(this);
+        multiRow.setOrientation(LinearLayout.HORIZONTAL);
+        multiRow.setGravity(Gravity.CENTER_VERTICAL);
 
-        SeekBar sBar = new SeekBar(this);
-        sBar.setMax(90);
-        sBar.setProgress(Math.round(startFrac * 100f));
-        sBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar sb, int pr, boolean u) {
-                if (!u) return;
-                startFrac = Math.min(endFrac - 0.05f, pr / 100f);
-                sLbl.setText(AppLang.t(isThai, "จุดเริ่มตัด: ", "Trim Start: ") + WaveDspCore.formatSec(startFrac * decoded.durationSec));
-                refreshWaveform();
+        TextView guide = new TextView(this);
+        guide.setText(savedCuts.isEmpty()
+                ? AppLang.t(isThai, "ลากปุ่มบนเส้นคลื่น แล้วกด + เพิ่มท่อนเพื่อตัดต่อหลายช่วง",
+                        "Drag track handles, tap + Add Cut for multi-segment")
+                : AppLang.t(isThai, "เลือกไว้ " + savedCuts.size() + " ท่อน (รวม " + Math.round(totalSelectedSec()) + "วิ)",
+                        savedCuts.size() + " cuts selected (" + Math.round(totalSelectedSec()) + "s total)"));
+        guide.setTextColor(theme.muted);
+        guide.setTextSize(11.5f);
+        multiRow.addView(guide, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView addCutBtn = makeChip(AppLang.t(isThai, "+ เพิ่มท่อน", "+ Add Cut"), true);
+        addCutBtn.setOnClickListener(v -> addCutSegment());
+        multiRow.addView(addCutBtn);
+
+        if (!savedCuts.isEmpty()) {
+            TextView clearBtn = makeChip(AppLang.t(isThai, "ล้าง", "Clear"), false);
+            clearBtn.setOnClickListener(v -> {
+                savedCuts.clear();
+                rebuildUi();
+            });
+            multiRow.addView(clearBtn);
+        }
+        card.addView(multiRow);
+
+        if (!savedCuts.isEmpty()) {
+            HorizontalScrollView hsv = new HorizontalScrollView(this);
+            hsv.setHorizontalScrollBarEnabled(false);
+            LinearLayout segRow = new LinearLayout(this);
+            segRow.setOrientation(LinearLayout.HORIZONTAL);
+            for (int i = 0; i < savedCuts.size(); i++) {
+                final int idx = i;
+                float[] seg = savedCuts.get(i);
+                String lbl = "#" + (i + 1) + " " + WaveDspCore.formatSec(seg[0] * decoded.durationSec)
+                        + "-" + WaveDspCore.formatSec(seg[1] * decoded.durationSec) + "  x";
+                TextView chip = makeChip(lbl, false);
+                chip.setOnClickListener(v -> {
+                    savedCuts.remove(idx);
+                    rebuildUi();
+                });
+                segRow.addView(chip);
             }
-            @Override public void onStartTrackingTouch(SeekBar s) {}
-            @Override public void onStopTrackingTouch(SeekBar s) {}
-        });
-        card.addView(sBar);
-
-        TextView eLbl = new TextView(this);
-        eLbl.setText(AppLang.t(isThai, "จุดสิ้นสุด: ", "Trim End: ") + WaveDspCore.formatSec(endFrac * decoded.durationSec));
-        eLbl.setTextColor(theme.ink);
-        eLbl.setTextSize(12f);
-        card.addView(eLbl);
-
-        SeekBar eBar = new SeekBar(this);
-        eBar.setMax(100);
-        eBar.setProgress(Math.round(endFrac * 100f));
-        eBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar sb, int pr, boolean u) {
-                if (!u) return;
-                endFrac = Math.max(startFrac + 0.05f, pr / 100f);
-                eLbl.setText(AppLang.t(isThai, "จุดสิ้นสุด: ", "Trim End: ") + WaveDspCore.formatSec(endFrac * decoded.durationSec));
-                refreshWaveform();
-            }
-            @Override public void onStartTrackingTouch(SeekBar s) {}
-            @Override public void onStopTrackingTouch(SeekBar s) {}
-        });
-        card.addView(eBar);
+            hsv.addView(segRow);
+            LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            hlp.topMargin = SatinTheme.dp(this, 4f);
+            card.addView(hsv, hlp);
+        }
 
         LinearLayout opts = new LinearLayout(this);
         opts.setOrientation(LinearLayout.HORIZONTAL);
@@ -233,6 +253,30 @@ public class MainActivity extends Activity {
         opts.addView(nChip);
         card.addView(opts);
         return card;
+    }
+
+    private void addCutSegment() {
+        savedCuts.add(new float[]{startFrac, endFrac});
+        if (endFrac < 0.90f) {
+            float span = Math.max(0.08f, Math.min(0.25f, endFrac - startFrac));
+            startFrac = Math.min(0.92f, endFrac + 0.02f);
+            endFrac = Math.min(1.0f, startFrac + span);
+        }
+        rebuildUi();
+    }
+
+    private List<float[]> activeSegments() {
+        return savedCuts.isEmpty()
+                ? Collections.singletonList(new float[]{startFrac, endFrac})
+                : savedCuts;
+    }
+
+    private float totalSelectedSec() {
+        float sum = 0f;
+        for (float[] seg : activeSegments()) {
+            sum += Math.max(0.2f, (seg[1] - seg[0]) * decoded.durationSec);
+        }
+        return sum;
     }
 
     private TextView makeChip(String txt, boolean sel) {
@@ -302,8 +346,9 @@ public class MainActivity extends Activity {
                 runOnUiThread(() -> {
                     decoded = d;
                     peaks = p;
-                    startFrac = 0.0f;
-                    endFrac = 1.0f;
+                    savedCuts.clear();
+                    startFrac = 0.05f;
+                    endFrac = 0.90f;
                     hasUserFile = true;
                     lastShareUri = null;
                     rebuildUi();
@@ -322,8 +367,9 @@ public class MainActivity extends Activity {
         }
         previewing = true;
         rebuildUi();
-        final short[] pcm = WaveDspCore.trimAndProcessPcm(decoded.pcm, decoded.sampleRate,
-                startFrac, endFrac, fadeInOut ? 600 : 0, fadeInOut ? 600 : 0, normalize);
+        final List<float[]> segs = new ArrayList<>(activeSegments());
+        final short[] pcm = WaveDspCore.trimMultiSegmentsPcm(decoded.pcm, decoded.sampleRate,
+                segs, fadeInOut ? 600 : 0, fadeInOut ? 600 : 0, normalize);
         playThread = new Thread(() -> {
             AudioTrack track = null;
             try {
@@ -359,15 +405,16 @@ public class MainActivity extends Activity {
     }
 
     private void exportClip() {
-        float clipDur = Math.max(0.5f, (endFrac - startFrac) * decoded.durationSec);
-        if (WaveDspCore.requiresUnlock(clipDur, normalize, proManager.hasProAccess())) {
+        final List<float[]> segs = new ArrayList<>(activeSegments());
+        float clipDur = totalSelectedSec();
+        if (WaveDspCore.requiresUnlock(clipDur, segs.size(), normalize, proManager.hasProAccess())) {
             showUnlockDialog();
             return;
         }
         new Thread(() -> {
             try {
-                short[] outPcm = WaveDspCore.trimAndProcessPcm(decoded.pcm, decoded.sampleRate,
-                        startFrac, endFrac, fadeInOut ? 600 : 0, fadeInOut ? 600 : 0, normalize);
+                short[] outPcm = WaveDspCore.trimMultiSegmentsPcm(decoded.pcm, decoded.sampleRate,
+                        segs, fadeInOut ? 600 : 0, fadeInOut ? 600 : 0, normalize);
                 Uri share = AudioDecoder.exportWav(this, outPcm, decoded.sampleRate);
                 runOnUiThread(() -> {
                     lastShareUri = share;
@@ -391,9 +438,12 @@ public class MainActivity extends Activity {
         float sSec = startFrac * decoded.durationSec;
         float eSec = endFrac * decoded.durationSec;
         String prefix = hasUserFile ? "" : AppLang.t(isThai, "ตัวอย่าง • ", "Sample • ");
-        waveView.update(peaks, startFrac, endFrac,
-                prefix + WaveDspCore.formatSec(sSec) + " -> " + WaveDspCore.formatSec(eSec)
-                        + " (" + Math.round(eSec - sSec) + "s)");
+        String extra = savedCuts.isEmpty()
+                ? " (" + Math.round(eSec - sSec) + "s)"
+                : " • " + savedCuts.size() + " " + AppLang.t(isThai, "ท่อน", "cuts")
+                        + " (" + Math.round(totalSelectedSec()) + "s)";
+        waveView.updateMulti(peaks, startFrac, endFrac, savedCuts,
+                prefix + WaveDspCore.formatSec(sSec) + " -> " + WaveDspCore.formatSec(eSec) + extra);
     }
 
     private void openOverflowMenu(View anchor) {

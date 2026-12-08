@@ -3,6 +3,7 @@ package com.pmdeveloper.wavetrim;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.util.List;
 import java.util.Locale;
 
 /**
@@ -47,17 +48,80 @@ public final class WaveDspCore {
         return out;
     }
 
+    public static short[] trimMultiSegmentsPcm(short[] monoPcm, int sampleRate,
+                                                 List<float[]> segments,
+                                                 int fadeInMs, int fadeOutMs, boolean normalize) {
+        if (monoPcm == null || monoPcm.length == 0 || sampleRate <= 0
+                || segments == null || segments.isEmpty()) {
+            return new short[0];
+        }
+        int segCount = segments.size();
+        int[] starts = new int[segCount];
+        int[] ends = new int[segCount];
+        int totalLen = 0;
+        int globalPeak = 1;
+        for (int k = 0; k < segCount; k++) {
+            float[] seg = segments.get(k);
+            float rawS = (seg != null && seg.length >= 2) ? seg[0] : 0f;
+            float rawE = (seg != null && seg.length >= 2) ? seg[1] : 1f;
+            float sF = Math.max(0f, Math.min(0.98f, rawS));
+            float eF = Math.max(sF + 0.01f, Math.min(1f, rawE));
+            int sIdx = Math.max(0, Math.min(monoPcm.length - 1, Math.round(sF * monoPcm.length)));
+            int eIdx = Math.max(sIdx + 1, Math.min(monoPcm.length, Math.round(eF * monoPcm.length)));
+            starts[k] = sIdx;
+            ends[k] = eIdx;
+            totalLen += (eIdx - sIdx);
+            if (normalize) {
+                for (int i = sIdx; i < eIdx; i++) globalPeak = Math.max(globalPeak, Math.abs(monoPcm[i]));
+            }
+        }
+        if (totalLen <= 0) return new short[0];
+
+        double gain = 1.0;
+        if (normalize && globalPeak > 120) {
+            gain = Math.min(8.0, 29500.0 / globalPeak);
+        }
+
+        short[] out = new short[totalLen];
+        int joinFade = Math.max(0, Math.round(0.015f * sampleRate));
+        int outerIn = Math.max(0, Math.round((fadeInMs / 1000f) * sampleRate));
+        int outerOut = Math.max(0, Math.round((fadeOutMs / 1000f) * sampleRate));
+
+        int dst = 0;
+        for (int k = 0; k < segCount; k++) {
+            int sIdx = starts[k];
+            int len = ends[k] - sIdx;
+            int inSamples = Math.min(len / 2, k == 0 ? outerIn : joinFade);
+            int outSamples = Math.max(0, Math.min(len / 2, k == segCount - 1 ? outerOut : joinFade));
+            for (int i = 0; i < len; i++) {
+                double v = monoPcm[sIdx + i] * gain;
+                if (inSamples > 0 && i < inSamples) {
+                    v *= (double) i / inSamples;
+                }
+                if (outSamples > 0 && i >= len - outSamples) {
+                    v *= (double) (len - 1 - i) / outSamples;
+                }
+                out[dst++] = (short) Math.max(-32767, Math.min(32767, Math.round(v)));
+            }
+        }
+        return out;
+    }
+
     public static float[] computeWaveformPeaks(short[] monoPcm, int barCount) {
         int n = Math.max(8, barCount);
         float[] bars = new float[n];
         if (monoPcm == null || monoPcm.length == 0) return bars;
+        int globalMax = 0;
+        for (short s : monoPcm) globalMax = Math.max(globalMax, Math.abs(s));
+        float denom = Math.max(450f, (float) globalMax);
         int step = Math.max(1, monoPcm.length / n);
         for (int b = 0; b < n; b++) {
             int s = b * step;
-            int e = Math.min(monoPcm.length, s + step);
+            int e = (b == n - 1) ? monoPcm.length : Math.min(monoPcm.length, s + step);
             int maxA = 0;
             for (int i = s; i < e; i++) maxA = Math.max(maxA, Math.abs(monoPcm[i]));
-            bars[b] = Math.min(1f, maxA / 32767f);
+            float ratio = Math.min(1f, maxA / denom);
+            bars[b] = maxA > 120 ? Math.max(0.06f, ratio) : ratio;
         }
         return bars;
     }
@@ -107,8 +171,12 @@ public final class WaveDspCore {
     }
 
     public static boolean requiresUnlock(float clipDurationSec, boolean normalize, boolean hasPro) {
+        return requiresUnlock(clipDurationSec, 1, normalize, hasPro);
+    }
+
+    public static boolean requiresUnlock(float clipDurationSec, int segmentCount, boolean normalize, boolean hasPro) {
         if (hasPro) return false;
-        return clipDurationSec > 30.5f || normalize;
+        return clipDurationSec > 30.5f || normalize || segmentCount > 3;
     }
 
     public static String formatSec(float sec) {
