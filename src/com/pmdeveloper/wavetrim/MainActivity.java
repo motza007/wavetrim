@@ -48,6 +48,7 @@ public class MainActivity extends Activity {
     private Uri lastShareUri;
 
     private volatile boolean previewing = false;
+    private int previewTarget = -1; // -1=current handles, >=0=savedCuts[idx], -2=all savedCuts
     private Thread playThread;
 
     private WaveformCanvasView waveView;
@@ -171,6 +172,7 @@ public class MainActivity extends Activity {
         waveView.setOnRangeChangedListener((sF, eF) -> {
             startFrac = sF;
             endFrac = eF;
+            previewTarget = -1;
             refreshWaveform();
         });
         waveView.setOnClickListener(v -> togglePreview());
@@ -211,7 +213,9 @@ public class MainActivity extends Activity {
         if (!savedCuts.isEmpty()) {
             TextView clearBtn = makeChip(AppLang.t(isThai, "ล้าง", "Clear"), false);
             clearBtn.setOnClickListener(v -> {
+                stopPreview();
                 savedCuts.clear();
+                previewTarget = -1;
                 rebuildUi();
             });
             multiRow.addView(clearBtn);
@@ -223,17 +227,62 @@ public class MainActivity extends Activity {
             hsv.setHorizontalScrollBarEnabled(false);
             LinearLayout segRow = new LinearLayout(this);
             segRow.setOrientation(LinearLayout.HORIZONTAL);
+
+            TextView curChip = makeChip(AppLang.t(isThai, "ช่วงปัจจุบัน", "Current"), previewTarget == -1);
+            curChip.setOnClickListener(v -> previewTargetNow(-1));
+            segRow.addView(curChip);
+
+            if (savedCuts.size() >= 2) {
+                TextView allChip = makeChip(AppLang.t(isThai, "ฟังรวม", "Play All"), previewTarget == -2);
+                allChip.setOnClickListener(v -> previewTargetNow(-2));
+                segRow.addView(allChip);
+            }
+
             for (int i = 0; i < savedCuts.size(); i++) {
                 final int idx = i;
                 float[] seg = savedCuts.get(i);
+                boolean sel = previewTarget == idx;
                 String lbl = "#" + (i + 1) + " " + WaveDspCore.formatSec(seg[0] * decoded.durationSec)
-                        + "-" + WaveDspCore.formatSec(seg[1] * decoded.durationSec) + "  x";
-                TextView chip = makeChip(lbl, false);
-                chip.setOnClickListener(v -> {
+                        + "-" + WaveDspCore.formatSec(seg[1] * decoded.durationSec);
+
+                LinearLayout pill = new LinearLayout(this);
+                pill.setOrientation(LinearLayout.HORIZONTAL);
+                pill.setGravity(Gravity.CENTER_VERTICAL);
+                pill.setBackground(theme.pillDrawable(this, sel));
+                LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                plp.rightMargin = SatinTheme.dp(this, 6f);
+                plp.topMargin = SatinTheme.dp(this, 4f);
+                pill.setLayoutParams(plp);
+
+                TextView playSegTv = new TextView(this);
+                playSegTv.setText(lbl);
+                playSegTv.setTextSize(12f);
+                playSegTv.setTextColor(sel ? 0xFFFFFFFF : theme.ink);
+                playSegTv.setPadding(SatinTheme.dp(this, 10f), SatinTheme.dp(this, 7f),
+                        SatinTheme.dp(this, 4f), SatinTheme.dp(this, 7f));
+                playSegTv.setOnClickListener(v -> previewTargetNow(idx));
+                pill.addView(playSegTv);
+
+                TextView delSegTv = new TextView(this);
+                delSegTv.setText("x");
+                delSegTv.setTextSize(12f);
+                delSegTv.setTextColor(sel ? 0xDDFFFFFF : theme.muted);
+                delSegTv.setPadding(SatinTheme.dp(this, 6f), SatinTheme.dp(this, 7f),
+                        SatinTheme.dp(this, 10f), SatinTheme.dp(this, 7f));
+                delSegTv.setOnClickListener(v -> {
+                    if (previewTarget == idx) {
+                        stopPreview();
+                        previewTarget = -1;
+                    } else if (previewTarget > idx) {
+                        previewTarget--;
+                    }
                     savedCuts.remove(idx);
+                    if (savedCuts.isEmpty() && previewTarget == -2) previewTarget = -1;
                     rebuildUi();
                 });
-                segRow.addView(chip);
+                pill.addView(delSegTv);
+                segRow.addView(pill);
             }
             hsv.addView(segRow);
             LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
@@ -294,6 +343,27 @@ public class MainActivity extends Activity {
         return tv;
     }
 
+    private List<float[]> previewSegments() {
+        if (previewTarget >= 0 && previewTarget < savedCuts.size()) {
+            return Collections.singletonList(savedCuts.get(previewTarget));
+        }
+        if (previewTarget == -2 && !savedCuts.isEmpty()) {
+            return savedCuts;
+        }
+        return Collections.singletonList(new float[]{startFrac, endFrac});
+    }
+
+    private String previewButtonLabel() {
+        if (previewing) return AppLang.t(isThai, "หยุด", "Stop");
+        if (previewTarget >= 0 && previewTarget < savedCuts.size()) {
+            return AppLang.t(isThai, "ฟังท่อน #" + (previewTarget + 1), "Play #" + (previewTarget + 1));
+        }
+        if (previewTarget == -2 && !savedCuts.isEmpty()) {
+            return AppLang.t(isThai, "ฟังรวมทุกท่อน", "Play All");
+        }
+        return AppLang.t(isThai, "ฟังช่วงตัด", "Preview");
+    }
+
     private LinearLayout buildDock() {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -306,7 +376,7 @@ public class MainActivity extends Activity {
         row.addView(pickBtn, lp1);
 
         LinearLayout playBtn = theme.buildSatinButton(this, previewing ? R.drawable.ic_pause : R.drawable.ic_play,
-                previewing ? AppLang.t(isThai, "หยุด", "Stop") : AppLang.t(isThai, "ฟังช่วงตัด", "Preview"), false);
+                previewButtonLabel(), false);
         LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.9f);
         lp2.rightMargin = SatinTheme.dp(this, 6f);
         playBtn.setOnClickListener(v -> togglePreview());
@@ -347,6 +417,7 @@ public class MainActivity extends Activity {
                     decoded = d;
                     peaks = p;
                     savedCuts.clear();
+                    previewTarget = -1;
                     startFrac = 0.05f;
                     endFrac = 0.90f;
                     hasUserFile = true;
@@ -359,15 +430,30 @@ public class MainActivity extends Activity {
         }, "WaveDecode").start();
     }
 
+    private void previewTargetNow(int target) {
+        if (previewing && previewTarget == target) {
+            stopPreview();
+            rebuildUi();
+            return;
+        }
+        stopPreview();
+        previewTarget = target;
+        startPreviewPlayback();
+    }
+
     private void togglePreview() {
         if (previewing) {
             stopPreview();
             rebuildUi();
             return;
         }
+        startPreviewPlayback();
+    }
+
+    private void startPreviewPlayback() {
         previewing = true;
         rebuildUi();
-        final List<float[]> segs = new ArrayList<>(activeSegments());
+        final List<float[]> segs = new ArrayList<>(previewSegments());
         final short[] pcm = WaveDspCore.trimMultiSegmentsPcm(decoded.pcm, decoded.sampleRate,
                 segs, fadeInOut ? 600 : 0, fadeInOut ? 600 : 0, normalize);
         playThread = new Thread(() -> {
